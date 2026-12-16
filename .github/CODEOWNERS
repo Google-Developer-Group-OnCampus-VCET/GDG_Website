@@ -1,0 +1,10 @@
+# Default: any PR requires Mentor review
+* @dhruvjaink07 @riteshgharat @Surajphirke3
+
+# Domain-specific Mentor ownership
+/src/lib/db/          @dhruvjaink07
+/neon/                @dhruvjaink07
+/src/lib/auth*        @riteshgharat
+/src/app/api/         @riteshgharat
+/src/components/admin/ @Surajphirke3
+/.github/             @dhruvjaink07 @riteshgharat @Surajphirke3
