@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getEventBySlugAsync, getRegistrationsPaginatedAsync, getEventStatsAsync } from "@/lib/db";
 import { getAdminRoleFromCookies } from "@/lib/auth";
 import type { PaginatedRegistrationsResult } from "@/lib/db";
@@ -27,10 +27,13 @@ export async function generateMetadata({
 
 async function AdminRegistrationsContent({ slug }: { slug: string }) {
   await connection();
+  const role = await getAdminRoleFromCookies();
+  if (!role) {
+    redirect("/admin/console/login");
+  }
+
   const event = await getEventBySlugAsync(slug);
   if (!event) notFound();
-
-  const role = await getAdminRoleFromCookies();
 
   let initialData: PaginatedRegistrationsResult | undefined;
   let stats;

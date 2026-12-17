@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import {
   computeConfirmedAttendeeStats,
   getConfirmedAttendeesAsync,
@@ -30,6 +30,11 @@ export async function generateMetadata({
 
 async function AdminCheckInContent({ slug }: { slug: string }) {
   await connection();
+  const role = await getAdminRoleFromCookies();
+  if (!role) {
+    redirect("/admin/console/login");
+  }
+
   const event = await getEventBySlugAsync(slug);
   if (!event) notFound();
 
@@ -62,8 +67,6 @@ async function AdminCheckInContent({ slug }: { slug: string }) {
       : slug === "dev-to-cloud"
       ? 4
       : 1;
-
-  const role = await getAdminRoleFromCookies();
 
   return (
     <div className="min-h-screen bg-surface-container-low flex flex-col">

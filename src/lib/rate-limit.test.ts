@@ -31,13 +31,20 @@ describe("In-Memory Rate Limiter", () => {
     });
     expect(getClientIp(realIpReq)).toBe("198.51.100.7");
 
-    const vercelReq = new Request("http://localhost", {
+    const spoofedVercelReq = new Request("http://localhost", {
       headers: {
         "x-vercel-forwarded-for": "198.51.100.42",
         "x-forwarded-for": "1.2.3.4",
       },
     });
-    expect(getClientIp(vercelReq)).toBe("198.51.100.42");
+    expect(getClientIp(spoofedVercelReq)).toBe("1.2.3.4");
+
+    vi.stubEnv("VERCEL", "1");
+    try {
+      expect(getClientIp(spoofedVercelReq)).toBe("198.51.100.42");
+    } finally {
+      vi.unstubAllEnvs();
+    }
 
     const plainReq = new Request("http://localhost");
     expect(getClientIp(plainReq)).toBe("unknown");

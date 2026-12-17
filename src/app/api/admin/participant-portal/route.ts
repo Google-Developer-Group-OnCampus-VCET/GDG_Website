@@ -9,6 +9,7 @@ import {
   updateParticipantPortalConfigAsync,
 } from "@/lib/participant-portal-config";
 import { getClientIp } from "@/lib/rate-limit";
+import { assertSameOrigin } from "@/lib/request-security";
 import type { ParticipantPortalConfig, ParticipantPortalEventStatus } from "@/types";
 
 const VALID_STATUSES: ParticipantPortalEventStatus[] = [
@@ -46,6 +47,14 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const originCheck = assertSameOrigin(request);
+  if (!originCheck.ok) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: originCheck.reason },
+      { status: 403 }
+    );
+  }
+
   const role = await getAdminRoleFromRequest(request);
   if (!role) {
     return NextResponse.json(

@@ -11,6 +11,7 @@ import {
 } from "@/lib/db";
 import { resolveSiteOrigin, sendRegistrationDecisionEmail } from "@/lib/email";
 import { getClientIp } from "@/lib/rate-limit";
+import { assertSameOrigin, isValidEventSlug } from "@/lib/request-security";
 import type { RegistrationUpdateInput } from "@/types";
 
 export async function PATCH(
@@ -18,6 +19,14 @@ export async function PATCH(
   { params }: { params: Promise<{ slug: string; ref: string }> }
 ) {
   try {
+    const originCheck = assertSameOrigin(request);
+    if (!originCheck.ok) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: originCheck.reason },
+        { status: 403 }
+      );
+    }
+
     const role = await getAdminRoleFromRequest(request);
     if (!role) {
       return NextResponse.json(
@@ -37,6 +46,12 @@ export async function PATCH(
     }
 
     const { slug, ref } = await params;
+    if (!isValidEventSlug(slug)) {
+      return NextResponse.json(
+        { error: "INVALID_REQUEST", message: "Invalid event slug." },
+        { status: 400 }
+      );
+    }
     const referenceId = decodeURIComponent(ref);
 
     let body: Record<string, unknown>;
@@ -234,6 +249,14 @@ export async function DELETE(
   { params }: { params: Promise<{ slug: string; ref: string }> }
 ) {
   try {
+    const originCheck = assertSameOrigin(request);
+    if (!originCheck.ok) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: originCheck.reason },
+        { status: 403 }
+      );
+    }
+
     const role = await getAdminRoleFromRequest(request);
     if (!role) {
       return NextResponse.json(
@@ -253,6 +276,12 @@ export async function DELETE(
     }
 
     const { slug, ref } = await params;
+    if (!isValidEventSlug(slug)) {
+      return NextResponse.json(
+        { error: "INVALID_REQUEST", message: "Invalid event slug." },
+        { status: 400 }
+      );
+    }
     const referenceId = decodeURIComponent(ref);
     const { searchParams } = new URL(request.url);
     const mode = searchParams.get("mode") === "hard" ? "hard" : "cancel";

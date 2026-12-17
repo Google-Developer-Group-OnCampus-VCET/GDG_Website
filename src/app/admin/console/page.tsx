@@ -85,6 +85,9 @@ async function AdminConsoleContent() {
   await connection();
 
   const role = await getAdminRoleFromCookies();
+  if (!role) {
+    redirect("/admin/console/login");
+  }
   const allEvents = await getAllEventsAsync();
 
   const flagshipWorkshop =

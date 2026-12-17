@@ -4,6 +4,18 @@ All notable security fixes, architectural changes, and repository updates are tr
 
 ---
 
+## [2026-12-17] Full Security Re-Audit & Hardening Pass
+
+### Security
+- **Removed All Hardcoded Fallback Secrets & Access Codes:** Eliminated `DEFAULT_DEV_ADMIN_EMAIL`, `DEFAULT_DEV_SESSION_SECRET`, `DEFAULT_DEV_PARTICIPANT_SECRET`, and `DEFAULT_DEV_ACCESS_CODE` across `src/lib/auth.ts`, `src/lib/participant-portal-auth.ts`, and `src/lib/participant-portal-config.ts`. Auth now fails closed in all environments unless secrets/codes are explicitly configured.
+- **Session, Timing & Credentials Hardening:** Removed early length-mismatch exits in `constantTimeEqual`, added `Number.isFinite` checks on token timestamps, bound admin/check-in tokens to role-scoped passcode fingerprints (`codeVersion`) so passcode rotation invalidates sessions, and fixed the two-field `resolveAdminCredentials()` `||` bypass when both email and password are supplied.
+- **CSRF & URL/Slug Validation:** Added `src/lib/request-security.ts` (`assertSameOrigin`, `isValidEventSlug`, `isSafeUrlOrRelativePath`, `isSafeHttpUrl`, `sanitizeFilenameSegment`) across mutating admin and event API routes; blocked protocol-relative `//` URLs in event/CMS payloads; sanitized export `Content-Disposition` headers and local backup snapshot filenames (`src/lib/db/index.ts`).
+- **Admin Route & RBAC Hardening:** Added Server Component `getAdminRoleFromCookies()` redirect guards to all `/admin/console` pages (extracting `/admin/console/events/new` into `CreateEventForm` behind a server `role === "admin"` gate); blocked `core` role from `"send-pass"` and walk-in attendee creation; rejected duplicate `registrationId` (`409 Conflict`) and invalid `portfolioUrl` in `POST /api/events/[slug]/confirmed-attendees`.
+- **Email XSS, Rate Limiting & Headers:** Escaped all interpolated fields and sanitized CTA URLs in `generateAnnouncementEmailHtml()`; gated `x-vercel-forwarded-for` behind `VERCEL === "1"` and `cf-connecting-ip` behind `TRUSTED_PROXY_PROVIDER === "cloudflare"`; tightened feedback IP/per-email limits; switched `generateCode()` (`crypto.getRandomValues`) and `buildEventReferenceId` (`crypto.randomInt`) to CSPRNG; added baseline `Content-Security-Policy` in `next.config.ts`; gated `/ui-preview` to non-production builds.
+- **Anti-Credential-Leak Guardrails & Workspace Agents:** Added workspace `.agents/rules/security.md` + 10 security skills in `.agents/skills/`, updated `AGENTS.md` with anti-credential-exfiltration/secret-fallback rules, added automated `scripts/check-secrets.mjs` (`npm run check:secrets`) + GitHub Actions CI step, and cleaned `.git/config` remote URL credentials.
+
+---
+
 ## [2026-12-16] Security Hardening, Firebase Removal & Neon DB Adapter
 
 ### Security

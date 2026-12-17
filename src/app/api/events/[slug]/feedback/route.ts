@@ -7,6 +7,7 @@ import {
   submitVerifiedFeedbackAsync,
 } from "@/lib/db";
 import { checkRateLimitAsync, getClientIp } from "@/lib/rate-limit";
+import { isValidEventSlug, sanitizeFilenameSegment } from "@/lib/request-security";
 import type { FeedbackRecord } from "@/types";
 
 function escapeCsvCell(value: unknown): string {
@@ -63,6 +64,13 @@ export async function GET(
   }
 
   const { slug } = await params;
+  if (!isValidEventSlug(slug)) {
+    return NextResponse.json(
+      { error: "INVALID_REQUEST", message: "Invalid event slug." },
+      { status: 400 }
+    );
+  }
+  const safeSlug = sanitizeFilenameSegment(slug);
   const records = await getEventFeedbackAsync(slug);
   const url = new URL(request.url);
   const dateStr = new Date().toISOString().split("T")[0];
@@ -73,7 +81,7 @@ export async function GET(
       status: 200,
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="gdg_vcet_${slug}_feedback_${dateStr}.csv"`,
+        "Content-Disposition": `attachment; filename="gdg_vcet_${safeSlug}_feedback_${dateStr}.csv"`,
         "Cache-Control": "no-store",
       },
     });
@@ -84,7 +92,7 @@ export async function GET(
       status: 200,
       headers: {
         "Content-Type": "application/json",
-        "Content-Disposition": `attachment; filename="gdg_vcet_${slug}_feedback_${dateStr}.json"`,
+        "Content-Disposition": `attachment; filename="gdg_vcet_${safeSlug}_feedback_${dateStr}.json"`,
         "Cache-Control": "no-store",
       },
     });
@@ -110,10 +118,16 @@ export async function POST(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
+  if (!isValidEventSlug(slug)) {
+    return NextResponse.json(
+      { error: "INVALID_REQUEST", message: "Invalid event slug." },
+      { status: 400 }
+    );
+  }
 
   const ip = getClientIp(request);
   const ipLimit = await checkRateLimitAsync(`feedback:ip:${slug}:${ip}`, {
-    limit: 250,
+    limit: 30,
     windowMs: 5 * 60_000,
   });
   if (!ipLimit.allowed) {
@@ -165,6 +179,20 @@ export async function POST(
         message: "Please enter both your registered Email and Pass Reference ID.",
       },
       { status: 400 }
+    );
+  }
+
+  const emailLimit = await checkRateLimitAsync(`feedback:email:${slug}:${email}`, {
+    limit: 8,
+    windowMs: 15 * 60_000,
+  });
+  if (!emailLimit.allowed) {
+    return NextResponse.json(
+      {
+        error: "RATE_LIMITED",
+        message: `Too many feedback attempts for this email. Try again in ${emailLimit.retryAfterSeconds}s.`,
+      },
+      { status: 429 }
     );
   }
 

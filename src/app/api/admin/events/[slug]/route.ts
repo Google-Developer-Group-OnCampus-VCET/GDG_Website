@@ -8,6 +8,7 @@ import {
   updateEventAsync,
 } from "@/lib/db";
 import { getClientIp } from "@/lib/rate-limit";
+import { assertSameOrigin, isSafeUrlOrRelativePath, isValidEventSlug } from "@/lib/request-security";
 import type { EventFormat, EventTopic, EventUpdateInput, WorkshopDetails } from "@/types";
 
 const VALID_FORMATS = new Set<EventFormat>(["in-person", "online", "hybrid"]);
@@ -87,8 +88,8 @@ function validateUpdatePayload(
       return { valid: false, message: "Cover image path/URL must be a string." };
     }
     const trimmedImage = body.image.trim();
-    if (trimmedImage && !trimmedImage.startsWith("/") && !/^https?:\/\//i.test(trimmedImage)) {
-      return { valid: false, message: "Cover image must start with https://, http://, or /." };
+    if (trimmedImage && !isSafeUrlOrRelativePath(trimmedImage)) {
+      return { valid: false, message: "Cover image must start with https://, http://, or a single /." };
     }
     data.image = trimmedImage;
   }
@@ -98,8 +99,8 @@ function validateUpdatePayload(
       return { valid: false, message: "External URL must be a string." };
     }
     const trimmedUrl = body.url.trim();
-    if (trimmedUrl && !trimmedUrl.startsWith("/") && !/^https?:\/\//i.test(trimmedUrl)) {
-      return { valid: false, message: "External URL must start with https://, http://, or /." };
+    if (trimmedUrl && !isSafeUrlOrRelativePath(trimmedUrl)) {
+      return { valid: false, message: "External URL must start with https://, http://, or a single /." };
     }
     data.url = trimmedUrl;
   }
@@ -166,6 +167,12 @@ export async function GET(
     }
 
     const { slug } = await params;
+    if (!isValidEventSlug(slug)) {
+      return NextResponse.json(
+        { error: "INVALID_REQUEST", message: "Invalid event slug." },
+        { status: 400 }
+      );
+    }
     const event = await getEventBySlugAsync(slug);
     if (!event) {
       return NextResponse.json(
@@ -190,6 +197,14 @@ export async function PATCH(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   try {
+    const originCheck = assertSameOrigin(request);
+    if (!originCheck.ok) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: originCheck.reason },
+        { status: 403 }
+      );
+    }
+
     const role = await getAdminRoleFromRequest(request);
     if (!role) {
       return NextResponse.json(
@@ -209,6 +224,12 @@ export async function PATCH(
     }
 
     const { slug } = await params;
+    if (!isValidEventSlug(slug)) {
+      return NextResponse.json(
+        { error: "INVALID_REQUEST", message: "Invalid event slug." },
+        { status: 400 }
+      );
+    }
 
     let rawBody: unknown;
     try {
@@ -278,6 +299,14 @@ export async function DELETE(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   try {
+    const originCheck = assertSameOrigin(request);
+    if (!originCheck.ok) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: originCheck.reason },
+        { status: 403 }
+      );
+    }
+
     const role = await getAdminRoleFromRequest(request);
     if (!role) {
       return NextResponse.json(
@@ -297,6 +326,12 @@ export async function DELETE(
     }
 
     const { slug } = await params;
+    if (!isValidEventSlug(slug)) {
+      return NextResponse.json(
+        { error: "INVALID_REQUEST", message: "Invalid event slug." },
+        { status: 400 }
+      );
+    }
     const result = await deleteEventAsync(slug);
 
     if (!result.success) {

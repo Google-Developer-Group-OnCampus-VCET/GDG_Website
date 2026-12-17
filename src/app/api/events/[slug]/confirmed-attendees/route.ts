@@ -3,12 +3,19 @@ import { getAdminRoleFromRequest } from "@/lib/auth";
 import {
   computeConfirmedAttendeeStats,
   createConfirmedAttendeeAsync,
+  getConfirmedAttendeeByRefAsync,
   getConfirmedAttendeesAsync,
   getNeonConfirmedAttendeesMeta,
   logAuditEventAsync,
   syncNeonConfirmedAttendeesMeta,
 } from "@/lib/db";
 import { getClientIp } from "@/lib/rate-limit";
+import {
+  assertSameOrigin,
+  isSafeHttpUrl,
+  isValidEventSlug,
+  sanitizeFilenameSegment,
+} from "@/lib/request-security";
 
 export async function GET(
   request: Request,
@@ -23,17 +30,24 @@ export async function GET(
   }
 
   const { slug } = await params;
+  if (!isValidEventSlug(slug)) {
+    return NextResponse.json(
+      { error: "INVALID_REQUEST", message: "Invalid event slug." },
+      { status: 400 }
+    );
+  }
   const url = new URL(request.url);
 
   // Instant downloadable offline JSON backup endpoint (?backup=true)
   if (url.searchParams.get("backup") === "true") {
     const attendees = await getConfirmedAttendeesAsync(slug);
     const dateStr = new Date().toISOString().split("T")[0];
+    const safeSlug = sanitizeFilenameSegment(slug);
     return new NextResponse(JSON.stringify(attendees, null, 2), {
       status: 200,
       headers: {
         "Content-Type": "application/json",
-        "Content-Disposition": `attachment; filename="gdg_vcet_${slug}_attendees_backup_${dateStr}.json"`,
+        "Content-Disposition": `attachment; filename="gdg_vcet_${safeSlug}_attendees_backup_${dateStr}.json"`,
         "Cache-Control": "no-store",
       },
     });
@@ -85,15 +99,35 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const role = await getAdminRoleFromRequest(request);
-  if (!role || (role !== "admin" && role !== "core" && role !== "volunteer")) {
+  const originCheck = assertSameOrigin(request);
+  if (!originCheck.ok) {
     return NextResponse.json(
-      { error: "UNAUTHORIZED", message: "Admin, core, or volunteer authorization required." },
+      { error: "FORBIDDEN", message: originCheck.reason },
+      { status: 403 }
+    );
+  }
+
+  const role = await getAdminRoleFromRequest(request);
+  if (!role) {
+    return NextResponse.json(
+      { error: "UNAUTHORIZED", message: "Admin or volunteer authorization required." },
       { status: 401 }
+    );
+  }
+  if (role !== "admin" && role !== "volunteer") {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: "Core role has read-only access." },
+      { status: 403 }
     );
   }
 
   const { slug } = await params;
+  if (!isValidEventSlug(slug)) {
+    return NextResponse.json(
+      { error: "INVALID_REQUEST", message: "Invalid event slug." },
+      { status: 400 }
+    );
+  }
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) {
     return NextResponse.json(
@@ -119,6 +153,29 @@ export async function POST(
     );
   }
 
+  const portfolioUrl = typeof body.portfolioUrl === "string" ? body.portfolioUrl.trim() : undefined;
+  if (portfolioUrl && !isSafeHttpUrl(portfolioUrl)) {
+    return NextResponse.json(
+      { error: "INVALID_INPUT", message: "Portfolio URL must start with http:// or https://." },
+      { status: 400 }
+    );
+  }
+
+  const requestedRegistrationId =
+    typeof body.registrationId === "string" && body.registrationId.trim()
+      ? body.registrationId.trim()
+      : undefined;
+
+  if (requestedRegistrationId) {
+    const existing = await getConfirmedAttendeeByRefAsync(slug, requestedRegistrationId);
+    if (existing) {
+      return NextResponse.json(
+        { error: "DUPLICATE_REGISTRATION_ID", message: "An attendee with this registration ID already exists." },
+        { status: 409 }
+      );
+    }
+  }
+
   const attendee = await createConfirmedAttendeeAsync(slug, {
     fullName,
     email,
@@ -128,7 +185,7 @@ export async function POST(
     yearOfStudy: typeof body.yearOfStudy === "string" ? body.yearOfStudy.trim() : undefined,
     track: typeof body.track === "string" ? body.track.trim() : undefined,
     experienceLevel: typeof body.experienceLevel === "string" ? body.experienceLevel.trim() : undefined,
-    portfolioUrl: typeof body.portfolioUrl === "string" ? body.portfolioUrl.trim() : undefined,
+    portfolioUrl,
     confirmationSource:
       typeof body.confirmationSource === "string" && body.confirmationSource.trim()
         ? body.confirmationSource.trim()
@@ -138,10 +195,7 @@ export async function POST(
         ? body.registrationSource.trim()
         : "Desk Registration",
     notes: typeof body.notes === "string" ? body.notes.trim() : undefined,
-    registrationId:
-      typeof body.registrationId === "string" && body.registrationId.trim()
-        ? body.registrationId.trim()
-        : undefined,
+    registrationId: requestedRegistrationId,
     checkedIn: Boolean(body.checkedIn),
     checkedInDays: Array.isArray(body.checkedInDays)
       ? body.checkedInDays
@@ -155,12 +209,7 @@ export async function POST(
   await logAuditEventAsync({
     action: "REGISTRATION_CREATED",
     actorRole: role,
-    actorIdentifier:
-      role === "admin"
-        ? "Master Admin"
-        : role === "core"
-          ? "Core Member"
-          : "Volunteer Desk",
+    actorIdentifier: role === "admin" ? "Master Admin" : "Volunteer Desk",
     ipAddress: getClientIp(request),
     userAgent: request.headers.get("user-agent") || undefined,
     eventSlug: slug,

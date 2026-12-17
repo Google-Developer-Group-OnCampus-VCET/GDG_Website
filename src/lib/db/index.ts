@@ -2405,7 +2405,8 @@ export function saveConfirmedAttendeesBackupSnapshot(
     if (!fs.existsSync(backupDir)) {
       fs.mkdirSync(backupDir, { recursive: true });
     }
-    const filePath = path.join(backupDir, `confirmed-attendees-${eventSlug}.json`);
+    const safeSlug = eventSlug.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 100) || "event";
+    const filePath = path.join(backupDir, `confirmed-attendees-${safeSlug}.json`);
     fs.writeFileSync(filePath, JSON.stringify(records, null, 2), "utf8");
   } catch {
     // Non-blocking snapshot fallback

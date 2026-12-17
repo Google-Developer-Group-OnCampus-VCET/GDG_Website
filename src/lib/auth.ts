@@ -11,14 +11,6 @@ const SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 export type AdminRole = "admin" | "core" | "volunteer";
 
-// Default development fallbacks for email/session signing (never used when NODE_ENV === "production")
-const DEFAULT_DEV_ADMIN_EMAIL = "lead@vcet.edu.in";
-const DEFAULT_DEV_SESSION_SECRET = "gdg-vcet-super-secure-session-signing-secret-2025";
-
-function isProductionEnv(): boolean {
-  return process.env.NODE_ENV === "production";
-}
-
 export function getAdminPasscode(): string {
   return (process.env.ADMIN_PASSWORD || "").trim();
 }
@@ -36,7 +28,7 @@ export function getVolunteerPasscode(): string {
 }
 
 export function getAdminEmail(): string {
-  return process.env.ADMIN_EMAIL || (isProductionEnv() ? "" : DEFAULT_DEV_ADMIN_EMAIL);
+  return (process.env.ADMIN_EMAIL || "").trim();
 }
 
 export function getAuthorizedAdminEmails(): string[] {
@@ -61,17 +53,14 @@ export function isAuthorizedAdminEmail(email: string | undefined | null): boolea
 }
 
 export function getSessionSigningSecret(): string {
-  return (
-    process.env.ADMIN_SESSION_SECRET ||
-    process.env.ADMIN_SECRET ||
-    (isProductionEnv() ? "" : DEFAULT_DEV_SESSION_SECRET)
-  );
+  return (process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_SECRET || "").trim();
 }
 
 export interface AdminSessionPayload {
   role: AdminRole;
   email?: string;
   authMethod?: string;
+  codeVersion?: string;
   issuedAt: number;
   expiresAt: number;
 }
@@ -95,15 +84,28 @@ async function hmacSign(data: string, secret: string): Promise<string> {
 }
 
 /**
- * Constant-time string equality check to prevent timing attacks.
+ * Constant-time string equality check without early length-mismatch exits.
  */
 function constantTimeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let result = 0;
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  const maxLen = Math.max(a.length, b.length);
+  let mismatch = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    const ca = i < a.length ? a.charCodeAt(i) : 0;
+    const cb = i < b.length ? b.charCodeAt(i) : 0;
+    mismatch |= ca ^ cb;
   }
-  return result === 0;
+  return mismatch === 0;
+}
+
+async function getRoleCodeVersion(role: AdminRole, secret: string): Promise<string> {
+  const material =
+    role === "admin"
+      ? `admin:${getMasterPasscode()}\0${getAdminPasscode()}`
+      : role === "core"
+        ? `core:${getCorePasscode()}`
+        : `volunteer:${getVolunteerPasscode()}`;
+  const sig = await hmacSign(material, secret);
+  return sig.slice(0, 16);
 }
 
 /**
@@ -143,13 +145,14 @@ export async function createAdminSessionToken(
 ): Promise<string> {
   const secret = getSessionSigningSecret();
   if (!secret) {
-    throw new Error("ADMIN_SESSION_SECRET (or ADMIN_SECRET) must be configured in production.");
+    throw new Error("ADMIN_SESSION_SECRET (or ADMIN_SECRET) must be configured.");
   }
 
   const now = Date.now();
   const payload: AdminSessionPayload = {
     role,
     email: email || undefined,
+    codeVersion: await getRoleCodeVersion(role, secret),
     issuedAt: now,
     expiresAt: now + SESSION_DURATION_MS,
   };
@@ -188,8 +191,20 @@ export async function getAdminSessionPayload(
     return null;
   }
 
-  // Check expiration
-  if (Date.now() > payload.expiresAt) {
+  // Check timestamps (reject NaN / non-finite values or expired tokens)
+  if (
+    typeof payload.issuedAt !== "number" ||
+    !Number.isFinite(payload.issuedAt) ||
+    typeof payload.expiresAt !== "number" ||
+    !Number.isFinite(payload.expiresAt) ||
+    Date.now() > payload.expiresAt
+  ) {
+    return null;
+  }
+
+  // Ensure passcode rotation invalidates existing tokens for that role
+  const expectedVersion = await getRoleCodeVersion(payload.role, secret);
+  if (typeof payload.codeVersion !== "string" || !constantTimeEqual(payload.codeVersion, expectedVersion)) {
     return null;
   }
 
@@ -230,8 +245,11 @@ export function resolveAdminCredentials(credentials: {
   const volunteerCode = getVolunteerPasscode();
   const adminCode = getAdminPasscode();
 
-  // 1. Passcode mode or direct single credential
-  const targetCode = passcodeInput || (passwordInput && !emailInput ? passwordInput : "");
+  // 1. Passcode mode or single-field credential (never allow email passcode alone if password is also supplied)
+  const targetCode =
+    passcodeInput ||
+    (passwordInput && !emailInput ? passwordInput : "") ||
+    (emailInput && !passwordInput ? emailInput : "");
 
   if (targetCode) {
     if (
@@ -248,34 +266,37 @@ export function resolveAdminCredentials(credentials: {
     }
   }
 
-  // 2. Email & Password mode:
-  if (emailInput || passwordInput) {
+  // 2. Email & Password mode (both fields supplied): requires email + password match
+  if (emailInput && passwordInput) {
     const cleanEmail = emailInput.toLowerCase();
     const cleanPass = passwordInput;
 
     if (
       masterCode &&
-      (constantTimeEqual(cleanEmail, masterCode) || constantTimeEqual(cleanPass, masterCode))
+      constantTimeEqual(cleanEmail, masterCode.toLowerCase()) &&
+      constantTimeEqual(cleanPass, masterCode)
     ) {
       return { authenticated: true, role: "admin", authMethod: "master" };
     }
 
     if (
       coreCode &&
-      (constantTimeEqual(cleanEmail, coreCode) || constantTimeEqual(cleanPass, coreCode))
+      constantTimeEqual(cleanEmail, coreCode.toLowerCase()) &&
+      constantTimeEqual(cleanPass, coreCode)
     ) {
       return { authenticated: true, role: "core", authMethod: "core" };
     }
 
     if (
       volunteerCode &&
-      (constantTimeEqual(cleanEmail, volunteerCode) || constantTimeEqual(cleanPass, volunteerCode))
+      constantTimeEqual(cleanEmail, volunteerCode.toLowerCase()) &&
+      constantTimeEqual(cleanPass, volunteerCode)
     ) {
       return { authenticated: true, role: "volunteer", authMethod: "volunteer" };
     }
 
     // Configured admin email and password check
-    if (emailInput && passwordInput && verifyAdminEmailPassword(emailInput, passwordInput)) {
+    if (verifyAdminEmailPassword(emailInput, passwordInput)) {
       return { authenticated: true, role: "admin", authMethod: "email" };
     }
   }
@@ -472,6 +493,11 @@ export function verifyCheckinPortalPasscode(input: string): boolean {
   return constantTimeEqual(input.trim(), expected);
 }
 
+async function getCheckinCodeVersion(secret: string): Promise<string> {
+  const sig = await hmacSign(`checkin:${getCheckinPortalPasscode()}`, secret);
+  return sig.slice(0, 16);
+}
+
 export async function createCheckinPortalToken(): Promise<string> {
   const secret = getSessionSigningSecret();
   if (!secret) {
@@ -480,6 +506,7 @@ export async function createCheckinPortalToken(): Promise<string> {
   const now = Date.now();
   const payload = {
     scope: "checkin-portal",
+    codeVersion: await getCheckinCodeVersion(secret),
     issuedAt: now,
     expiresAt: now + SESSION_DURATION_MS,
   };
@@ -501,9 +528,17 @@ export async function verifyCheckinPortalToken(token: string | undefined): Promi
   const expectedSig = await hmacSign(encodedPayload, secret);
   if (!constantTimeEqual(signature, expectedSig)) return false;
 
-  const decoded = fromBase64<{ scope?: string; expiresAt?: number }>(encodedPayload);
+  const decoded = fromBase64<{ scope?: string; codeVersion?: string; expiresAt?: number }>(encodedPayload);
   if (!decoded || decoded.scope !== "checkin-portal") return false;
-  if (typeof decoded.expiresAt !== "number" || Date.now() > decoded.expiresAt) {
+  if (
+    typeof decoded.expiresAt !== "number" ||
+    !Number.isFinite(decoded.expiresAt) ||
+    Date.now() > decoded.expiresAt
+  ) {
+    return false;
+  }
+  const expectedVersion = await getCheckinCodeVersion(secret);
+  if (typeof decoded.codeVersion !== "string" || !constantTimeEqual(decoded.codeVersion, expectedVersion)) {
     return false;
   }
   return true;

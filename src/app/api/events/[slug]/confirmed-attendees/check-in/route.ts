@@ -6,11 +6,20 @@ import {
   revokeCheckInConfirmedAttendeeAsync,
 } from "@/lib/db";
 import { getClientIp } from "@/lib/rate-limit";
+import { assertSameOrigin, isValidEventSlug } from "@/lib/request-security";
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ slug: string }> }
 ) {
+  const originCheck = assertSameOrigin(request);
+  if (!originCheck.ok) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: originCheck.reason },
+      { status: 403 }
+    );
+  }
+
   const role = await getAdminRoleFromRequest(request);
   if (!role || (role !== "admin" && role !== "volunteer")) {
     return NextResponse.json(
@@ -20,6 +29,12 @@ export async function POST(
   }
 
   const { slug } = await params;
+  if (!isValidEventSlug(slug)) {
+    return NextResponse.json(
+      { error: "INVALID_REQUEST", message: "Invalid event slug." },
+      { status: 400 }
+    );
+  }
   const body = (await request.json().catch(() => null)) as {
     registrationId?: string;
     day?: number;
@@ -66,6 +81,14 @@ export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ slug: string }> }
 ) {
+  const originCheck = assertSameOrigin(request);
+  if (!originCheck.ok) {
+    return NextResponse.json(
+      { error: "FORBIDDEN", message: originCheck.reason },
+      { status: 403 }
+    );
+  }
+
   const role = await getAdminRoleFromRequest(request);
   if (role !== "admin") {
     return NextResponse.json(
@@ -75,6 +98,12 @@ export async function DELETE(
   }
 
   const { slug } = await params;
+  if (!isValidEventSlug(slug)) {
+    return NextResponse.json(
+      { error: "INVALID_REQUEST", message: "Invalid event slug." },
+      { status: 400 }
+    );
+  }
   const body = (await request.json().catch(() => null)) as {
     registrationId?: string;
     day?: number;

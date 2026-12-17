@@ -14,12 +14,21 @@ import {
   logAuditEventAsync,
 } from "@/lib/db";
 import { checkRateLimitAsync, getClientIp } from "@/lib/rate-limit";
+import { assertSameOrigin, isValidEventSlug } from "@/lib/request-security";
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ slug: string }> }
 ) {
   try {
+    const originCheck = assertSameOrigin(request);
+    if (!originCheck.ok) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: originCheck.reason },
+        { status: 403 }
+      );
+    }
+
     const isAdmin = await isAdminRequestAuthenticated(request);
     const isPortal = !isAdmin && (await isCheckinPortalAuthenticated(request));
     if (!isAdmin && !isPortal) {
@@ -48,6 +57,12 @@ export async function POST(
     }
 
     const { slug } = await params;
+    if (!isValidEventSlug(slug)) {
+      return NextResponse.json(
+        { error: "INVALID_REQUEST", message: "Invalid event slug." },
+        { status: 400 }
+      );
+    }
     let body: { referenceId?: string; day?: number };
     try {
       body = (await request.json()) as { referenceId?: string; day?: number };

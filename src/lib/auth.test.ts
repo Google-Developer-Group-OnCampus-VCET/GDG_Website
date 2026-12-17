@@ -31,8 +31,16 @@ const TEST_MASTER_PASSCODE = "test-master-pass-value";
 const TEST_CORE_PASSCODE = "test-core-pass-value";
 const TEST_VOLUNTEER_PASSCODE = "test-volunteer-pass-value";
 const TEST_CHECKIN_PORTAL_PASSCODE = "test-checkin-portal-pass";
+const TEST_SIGNING_SECRET = "test-session-signing-secret-only-for-vitest";
 
 describe("Admin Authentication Layer", () => {
+  beforeEach(() => {
+    vi.stubEnv("ADMIN_SECRET", TEST_SIGNING_SECRET);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
   it("verifies the correct admin passcode from env and does not accept ADMIN_SECRET as a login password", () => {
     vi.stubEnv("ADMIN_PASSWORD", TEST_ADMIN_PASSCODE);
     vi.stubEnv("ADMIN_SECRET", "separate-hmac-signing-secret-32-chars");
@@ -102,7 +110,7 @@ describe("Admin Authentication Layer", () => {
 
     // Sign it using the same method
     const encoder = new TextEncoder();
-    const secret = "gdg-vcet-super-secure-session-signing-secret-2025";
+    const secret = TEST_SIGNING_SECRET;
     const key = await crypto.subtle.importKey(
       "raw",
       encoder.encode(secret),
@@ -232,12 +240,9 @@ describe("Admin Authentication Layer", () => {
         expect(verifyCheckinPortalPasscode("any-unconfigured-pass")).toBe(false);
         expect(resolveAdminCredentials({ passcode: "any-unconfigured-pass" }).authenticated).toBe(false);
         expect(verifyAdminEmailPassword("lead@vcet.edu.in", "any-unconfigured-pass")).toBe(false);
-
-        if (envMode === "production") {
-          expect(isAuthorizedAdminEmail("lead@vcet.edu.in")).toBe(false);
-          await expect(createAdminSessionToken()).rejects.toThrow();
-          expect(await verifyAdminSessionToken("Zm9v.YmFy")).toBe(false);
-        }
+        expect(isAuthorizedAdminEmail("lead@vcet.edu.in")).toBe(false);
+        await expect(createAdminSessionToken()).rejects.toThrow();
+        expect(await verifyAdminSessionToken("Zm9v.YmFy")).toBe(false);
       } finally {
         vi.unstubAllEnvs();
       }
@@ -283,6 +288,7 @@ describe("Admin Authentication Layer", () => {
 
   describe("Role-Based Access Control (RBAC) & Multi-Role Logins", () => {
     beforeEach(() => {
+      vi.stubEnv("ADMIN_SECRET", TEST_SIGNING_SECRET);
       vi.stubEnv("ADMIN_MASTER_PASSCODE", TEST_MASTER_PASSCODE);
       vi.stubEnv("ADMIN_CORE_PASSCODE", TEST_CORE_PASSCODE);
       vi.stubEnv("ADMIN_VOLUNTEER_PASSCODE", TEST_VOLUNTEER_PASSCODE);
@@ -321,8 +327,34 @@ describe("Admin Authentication Layer", () => {
       expect(volEmail.authenticated).toBe(true);
       expect(volEmail.role).toBe("volunteer");
 
-      // Invalid credentials
+      // Invalid credentials (and reject passcode-in-email bypass when paired with wrong password)
       expect(resolveAdminCredentials({ passcode: "random-attacker-pass" }).authenticated).toBe(false);
+      expect(
+        resolveAdminCredentials({ email: TEST_MASTER_PASSCODE, password: "wrong-password" }).authenticated
+      ).toBe(false);
+    });
+
+    it("invalidates role session tokens when passcode rotates and blocks cross-origin CSRF POSTs", async () => {
+      const volToken = await createAdminSessionToken("volunteer");
+      expect(await verifyAdminSessionToken(volToken)).toBe(true);
+
+      vi.stubEnv("ADMIN_VOLUNTEER_PASSCODE", "rotated-volunteer-pass-2026");
+      expect(await verifyAdminSessionToken(volToken)).toBe(false);
+
+      const adminToken = await createAdminSessionToken("admin");
+      const opts = getAdminCookieOptions();
+      const crossOriginRes = await eventPost(
+        new Request("http://localhost/api/admin/events", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "https://evil.example",
+            Cookie: `${opts.name}=${adminToken}`,
+          },
+          body: JSON.stringify({ title: "Spoofed Event", startsAt: "2026-12-01T10:00:00Z" }),
+        })
+      );
+      expect(crossOriginRes.status).toBe(403);
     });
 
     it("logs in via /api/admin/login and returns appropriate role and redirect targets", async () => {

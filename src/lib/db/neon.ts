@@ -65,7 +65,7 @@ export function buildEventReferenceId(
   randomOverride = false
 ): string {
   const numericPart = randomOverride
-    ? String(Math.floor(1000 + Math.random() * 9000))
+    ? String(crypto.randomInt(1000, 10000))
     : String(seq).padStart(4, "0");
 
   if (eventSlug === "dev-to-cloud" || eventSlug === "devcraft-2025") {

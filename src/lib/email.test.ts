@@ -165,4 +165,21 @@ describe("Email Communication System", () => {
     expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
     expect(html).toContain("Track &lt;b&gt;A&lt;/b&gt;");
   });
+
+  it("escapes HTML and rejects unsafe CTA schemes in announcement emails", () => {
+    const { html } = generateAnnouncementEmailHtml({
+      eventTitle: "Event <script>bad()</script>",
+      subject: "Hello <img src=x onerror=alert(1)>",
+      recipientName: "<b>Alice</b>",
+      message: "First <script>x()</script>\nline2\n\nSecond paragraph",
+      ctaText: "Click <here>",
+      ctaUrl: "javascript:alert(1)",
+    });
+
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("javascript:alert(1)");
+    expect(html).toContain("&lt;script&gt;bad()&lt;/script&gt;");
+    expect(html).toContain("&lt;b&gt;Alice&lt;/b&gt;");
+    expect(html).toContain("&lt;script&gt;x()&lt;/script&gt;<br>line2");
+  });
 });

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import QRCode from "qrcode";
 import { getAdminRoleFromRequest, isAdminRequestAuthenticated } from "@/lib/auth";
+import { assertSameOrigin, isSafeHttpUrl, isValidEventSlug } from "@/lib/request-security";
 import {
   confirmedAttendeeToRegistrationRecord,
   getConfirmedAttendeesAsync,
@@ -41,6 +42,12 @@ export async function GET(
     }
 
     const { slug } = await params;
+    if (!isValidEventSlug(slug)) {
+      return NextResponse.json(
+        { error: "INVALID_REQUEST", message: "Invalid event slug." },
+        { status: 400 }
+      );
+    }
     const logs = await getEmailLogsAsync(slug);
 
     return NextResponse.json({ success: true, logs });
@@ -61,7 +68,21 @@ export async function POST(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   try {
+    const originCheck = assertSameOrigin(request);
+    if (!originCheck.ok) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: originCheck.reason },
+        { status: 403 }
+      );
+    }
+
     const { slug } = await params;
+    if (!isValidEventSlug(slug)) {
+      return NextResponse.json(
+        { error: "INVALID_REQUEST", message: "Invalid event slug." },
+        { status: 400 }
+      );
+    }
     const ip = getClientIp(request);
 
     // Rate limit: 40 emails / min per IP
@@ -193,6 +214,13 @@ export async function POST(
 
     // 2. Admin: Send individual pass
     if (body.action === "send-pass") {
+      const sendPassRole = await getAdminRoleFromRequest(request);
+      if (sendPassRole === "core") {
+        return NextResponse.json(
+          { error: "FORBIDDEN", message: "Core role has read-only access." },
+          { status: 403 }
+        );
+      }
       if (!body.referenceId?.trim()) {
         return NextResponse.json(
           { error: "INVALID_REQUEST", message: "Reference ID is required." },
@@ -258,6 +286,13 @@ export async function POST(
       if (!subject || !message) {
         return NextResponse.json(
           { error: "INVALID_REQUEST", message: "Subject and message are required for broadcasts." },
+          { status: 400 }
+        );
+      }
+
+      if (body.ctaUrl && !isSafeHttpUrl(body.ctaUrl)) {
+        return NextResponse.json(
+          { error: "INVALID_REQUEST", message: "CTA URL must be a valid http(s) URL." },
           { status: 400 }
         );
       }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAdminRoleFromRequest, isAdminRequestAuthenticated } from "@/lib/auth";
 import { createEventAsync, getAllEventsAsync, logAuditEventAsync } from "@/lib/db";
 import { getClientIp } from "@/lib/rate-limit";
+import { assertSameOrigin, isSafeUrlOrRelativePath } from "@/lib/request-security";
 import { createStarterWorkshopDetails } from "@/lib/site-defaults";
 import type { EventInput } from "@/types";
 
@@ -28,6 +29,14 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    const originCheck = assertSameOrigin(request);
+    if (!originCheck.ok) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: originCheck.reason },
+        { status: 403 }
+      );
+    }
+
     // 1. Verify master admin session token
     const role = await getAdminRoleFromRequest(request);
 
@@ -59,12 +68,10 @@ export async function POST(request: Request) {
 
     const rawImage = typeof body.image === "string" ? body.image.trim() : "";
     const rawUrl = typeof body.url === "string" ? body.url.trim() : "";
-    const isSafeUrlOrPath = (val: string) =>
-      !val || val.startsWith("/") || /^https?:\/\//i.test(val);
 
-    if (!isSafeUrlOrPath(rawImage) || !isSafeUrlOrPath(rawUrl)) {
+    if (!isSafeUrlOrRelativePath(rawImage) || !isSafeUrlOrRelativePath(rawUrl)) {
       return NextResponse.json(
-        { error: "INVALID_INPUT", message: "Image and event URLs must start with https://, http://, or /." },
+        { error: "INVALID_INPUT", message: "Image and event URLs must start with https://, http://, or a single /." },
         { status: 400 }
       );
     }

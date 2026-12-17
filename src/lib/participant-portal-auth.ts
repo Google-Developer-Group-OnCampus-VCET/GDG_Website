@@ -3,7 +3,6 @@ import type { ParticipantPortalConfig } from "@/types";
 
 export const PARTICIPANT_COOKIE_NAME = "gdg_z2h_participant_session";
 const MAX_SESSION_DURATION_MS = 12 * 60 * 60 * 1000; // 12 hours
-const DEFAULT_DEV_PARTICIPANT_SECRET = "gdg-vcet-z2h-participant-portal-secret-2026";
 
 function getParticipantSigningSecret(): string {
   if (process.env.PARTICIPANT_SESSION_SECRET?.trim()) {
@@ -11,16 +10,18 @@ function getParticipantSigningSecret(): string {
   }
   const adminSecret = getSessionSigningSecret();
   if (adminSecret) return adminSecret;
-  return process.env.NODE_ENV === "production" ? "" : DEFAULT_DEV_PARTICIPANT_SECRET;
+  return "";
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let result = 0;
-  for (let i = 0; i < a.length; i++) {
-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  const maxLen = Math.max(a.length, b.length);
+  let mismatch = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    const ca = i < a.length ? a.charCodeAt(i) : 0;
+    const cb = i < b.length ? b.charCodeAt(i) : 0;
+    mismatch |= ca ^ cb;
   }
-  return result === 0;
+  return mismatch === 0;
 }
 
 async function hmacSign(data: string, secret: string): Promise<string> {
@@ -95,7 +96,7 @@ export async function createParticipantSessionToken(
   const secret = getParticipantSigningSecret();
   if (!secret) {
     throw new Error(
-      "PARTICIPANT_SESSION_SECRET (or ADMIN_SESSION_SECRET) must be configured in production."
+      "PARTICIPANT_SESSION_SECRET (or ADMIN_SESSION_SECRET) must be configured."
     );
   }
 
@@ -138,7 +139,13 @@ export async function verifyParticipantSessionToken(
 
   const payload = fromBase64<ParticipantSessionPayload>(encoded);
   if (!payload || payload.scope !== "zero-to-hero-participants") return null;
-  if (typeof payload.expiresAt !== "number" || nowMs > payload.expiresAt) {
+  if (
+    typeof payload.issuedAt !== "number" ||
+    !Number.isFinite(payload.issuedAt) ||
+    typeof payload.expiresAt !== "number" ||
+    !Number.isFinite(payload.expiresAt) ||
+    nowMs > payload.expiresAt
+  ) {
     return null;
   }
 

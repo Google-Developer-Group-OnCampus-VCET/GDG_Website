@@ -29,14 +29,16 @@ Before the final response, run one reporting pass. If candidates remain, from th
 
 <!-- END:nextjs-agent-feedback -->
 
-# GDG on Campus VCET (`GDG_main`) — Agent Rules
+# GDG on Campus VCET (`GDG_Website` / `GDG_main`) — Agent Rules
 
-Single source of truth for AI agents and contributors working in this repository. Next.js 16 App Router, TypeScript, Tailwind v4, React 19. `cacheComponents` + `partialPrefetching` are enabled in `next.config.ts` — any component reading `searchParams`, `cookies`, or `headers` must be wrapped in `<Suspense>`.
+Single source of truth for AI agents and contributors working in this repository (and synced across `GDG_main` / `GDG_Website`). Enforce workspace security rules in `.agents/rules/security.md` alongside the security skills in `.agents/skills/`. Next.js 16 App Router, TypeScript, Tailwind v4, React 19. `cacheComponents` + `partialPrefetching` are enabled in `next.config.ts` — any component reading `searchParams`, `cookies`, or `headers` must be wrapped in `<Suspense>`.
 
-## 1. Security & Credential Protection (Mandatory)
-- **NEVER commit or push direct credentials** (passwords, API keys, SMTP app passwords, HMAC signing secrets, `DATABASE_URL` with real passwords, `.env*` files other than `.env.example`, or private keys) to any branch or remote repository.
-- **NEVER commit or push real PII or data exports.** All exported snapshots belong strictly inside `export-data/` (gitignored).
-- Before every commit or `git push`, inspect `git status` and `git diff --staged` to confirm zero secrets, tokens, or `export-data/` files are included. If any credential is found, abort the push immediately and flag it.
+## 1. Security, Anti-Credential-Leak & Privacy Rules (Mandatory)
+- **Zero hardcoded fallback secrets or credentials:** Never hardcode fallback signing secrets, passcodes, API keys, SMTP/database passwords, or default admin emails in source code — even in `NODE_ENV !== "production"` / dev paths. Unset auth configuration must fail closed.
+- **No credential exfiltration or token exposure in code or Git:** Never read, print, log, return in API responses, serialize into Client Components, or embed `process.env` secrets, session cookies, private keys, or PATs (`ghp_*`, `github_pat_*`) inside source files, docs, or `.git/config` remote URLs. Use `osxkeychain` / `gh auth` / platform env vars.
+- **NEVER commit or push real PII or data exports:** All local exports stay strictly inside `export-data/` (gitignored). Never commit or push `export-data/`, `.env*` (other than `.env.example`), `data/*.db*`, `firebase-data-export.json`, or `registrations-export.csv` to any branch (including backup/data branches). Keep fallback fixtures strictly synthetic.
+- **Boundary defense:** Enforce Server Component auth checks before DB queries on admin routes, `assertSameOrigin()` CSRF checks, `isValidEventSlug()`, `isSafeUrlOrRelativePath()` (blocking `//`), HTML escaping on outbound emails, CSPRNG (`crypto.randomInt` / `crypto.getRandomValues`) for IDs/codes, and trusted-platform checks (`VERCEL=1`) before trusting proxy IP headers.
+- **Pre-commit & pre-push gate:** Before every commit or `git push`, run `npm run check:secrets` and inspect `git status` + `git diff --staged` + `git remote -v` (masked) to confirm zero secrets, tokens, or `export-data/` files exist. Abort immediately if any leak is found.
 
 ## 2. Skills, Review, CHANGELOGS & Mandatory Test Loop
 - **Ponytail discipline:** Apply `/ponytail` (smallest complete change), `/ponytail-review` (before every commit), and `/ponytail-audit` (before phase gates or security-sensitive changes).

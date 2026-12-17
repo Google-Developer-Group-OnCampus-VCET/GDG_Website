@@ -29,11 +29,16 @@ function getBuckets(): Map<string, Bucket> {
 }
 
 export function getClientIp(request: Request): string {
-  const vercelIp = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
-  if (vercelIp) return vercelIp;
+  // Only trust proxy-specific headers when running behind the matching trusted proxy
+  if (process.env.VERCEL === "1") {
+    const vercelIp = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+    if (vercelIp) return vercelIp;
+  }
 
-  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return cfIp;
+  if (process.env.TRUSTED_PROXY_PROVIDER === "cloudflare") {
+    const cfIp = request.headers.get("cf-connecting-ip")?.trim();
+    if (cfIp) return cfIp;
+  }
 
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) {

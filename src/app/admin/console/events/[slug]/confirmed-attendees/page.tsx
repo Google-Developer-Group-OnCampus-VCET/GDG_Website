@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getConfirmedAttendeesAsync, getEventBySlugAsync } from "@/lib/db";
 import { getAdminRoleFromCookies } from "@/lib/auth";
 import type { ConfirmedAttendeeRecord } from "@/types";
@@ -25,10 +25,13 @@ export async function generateMetadata({
 
 async function AdminConfirmedAttendeesContent({ slug }: { slug: string }) {
   await connection();
+  const role = await getAdminRoleFromCookies();
+  if (!role) {
+    redirect("/admin/console/login");
+  }
+
   const event = await getEventBySlugAsync(slug);
   if (!event) notFound();
-
-  const role = await getAdminRoleFromCookies();
 
   let attendees: ConfirmedAttendeeRecord[] = [];
   try {

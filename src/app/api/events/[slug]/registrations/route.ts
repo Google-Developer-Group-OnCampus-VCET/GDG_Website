@@ -9,6 +9,7 @@ import {
 } from "@/lib/db";
 import { resolveSiteOrigin, sendRegistrationDecisionEmail } from "@/lib/email";
 import { getClientIp } from "@/lib/rate-limit";
+import { assertSameOrigin, isValidEventSlug } from "@/lib/request-security";
 import type { RegistrationInput, RegistrationRecord } from "@/types";
 
 export async function GET(
@@ -25,6 +26,12 @@ export async function GET(
     }
 
     const { slug } = await params;
+    if (!isValidEventSlug(slug)) {
+      return NextResponse.json(
+        { error: "INVALID_REQUEST", message: "Invalid event slug." },
+        { status: 400 }
+      );
+    }
     const url = new URL(request.url);
 
     const page = Math.max(1, parseInt(url.searchParams.get("page") ?? "1", 10));
@@ -63,6 +70,14 @@ export async function POST(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   try {
+    const originCheck = assertSameOrigin(request);
+    if (!originCheck.ok) {
+      return NextResponse.json(
+        { error: "FORBIDDEN", message: originCheck.reason },
+        { status: 403 }
+      );
+    }
+
     const role = await getAdminRoleFromRequest(request);
     if (!role) {
       return NextResponse.json(
@@ -82,6 +97,12 @@ export async function POST(
     }
 
     const { slug } = await params;
+    if (!isValidEventSlug(slug)) {
+      return NextResponse.json(
+        { error: "INVALID_REQUEST", message: "Invalid event slug." },
+        { status: 400 }
+      );
+    }
 
     let body: Partial<RegistrationInput>;
     try {

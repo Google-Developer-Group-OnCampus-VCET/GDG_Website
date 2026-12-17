@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import QRCode from "qrcode";
 import {
   computeFeedbackStats,
@@ -33,11 +33,15 @@ async function AdminFeedbackContent({
   params: Promise<{ slug: string }>;
 }) {
   await connection();
+  const role = await getAdminRoleFromCookies();
+  if (!role) {
+    redirect("/admin/console/login");
+  }
+
   const { slug } = await params;
   const event = await getEventBySlugAsync(slug);
   if (!event) notFound();
 
-  const role = await getAdminRoleFromCookies();
   const feedback = await getEventFeedbackAsync(slug);
   const stats = computeFeedbackStats(feedback);
 

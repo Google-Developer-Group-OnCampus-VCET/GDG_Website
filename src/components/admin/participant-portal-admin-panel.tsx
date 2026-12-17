@@ -145,10 +145,12 @@ export function ParticipantPortalAdminPanel({
   }
 
   function generateCode() {
-    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 chars -> exact bitmask & 31
+    const randomBytes = new Uint8Array(6);
+    window.crypto.getRandomValues(randomBytes);
     let suffix = "";
-    for (let i = 0; i < 6; i++) {
-      suffix += chars[Math.floor(Math.random() * chars.length)];
+    for (let i = 0; i < randomBytes.length; i++) {
+      suffix += chars[randomBytes[i] & 31];
     }
     setAccessCode(`Z2H-${suffix}`);
     setShowCode(true);

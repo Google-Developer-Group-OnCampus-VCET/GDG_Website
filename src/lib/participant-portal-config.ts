@@ -11,13 +11,12 @@ import type {
 } from "@/types";
 
 export const IST_TIMEZONE = "Asia/Kolkata";
-const DEFAULT_DEV_ACCESS_CODE = "Z2H-VCET-2026";
 const CACHE_KEY = "participant-portal:config";
 
 export const DEFAULT_PARTICIPANT_PORTAL_CONFIG: ParticipantPortalConfig = {
   opensAt: "2026-12-01T00:00:00+05:30",
   closesAt: "2027-12-31T23:59:59+05:30",
-  accessCode: DEFAULT_DEV_ACCESS_CODE,
+  accessCode: "",
   eventStatus: "live",
   docsVisible: true,
   activeDay: 1,
@@ -148,7 +147,7 @@ function normalizeActiveDay(raw: unknown): 1 | 2 | 3 | 4 {
 }
 
 function getDefaultAccessCode(): string {
-  return process.env.NODE_ENV === "production" ? "" : DEFAULT_DEV_ACCESS_CODE;
+  return "";
 }
 
 function mergeConfig(partial?: Partial<ParticipantPortalConfig> | null): ParticipantPortalConfig {

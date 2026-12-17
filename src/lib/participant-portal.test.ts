@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_PARTICIPANT_PORTAL_CONFIG,
   evaluateEventWindow,
@@ -25,6 +25,12 @@ import { MENTOR_PROMPT_PREFIX } from "@/content/zero-to-hero/prompts-helper";
 describe("Zero to Hero Participant Portal Security & Config", () => {
   beforeEach(() => {
     resetRateLimits();
+    vi.stubEnv("PARTICIPANT_SESSION_SECRET", "test-participant-signing-secret-vitest");
+    vi.stubEnv("ADMIN_SECRET", "test-admin-signing-secret-vitest");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("evaluates Asia/Kolkata event access windows accurately", () => {
@@ -193,13 +199,12 @@ describe("Zero to Hero Participant Portal Security & Config", () => {
     expect(handbook.troubleshootingEntries.length).toBeGreaterThanOrEqual(14);
   });
 
-  it("does not fall back to the dev access code in production", () => {
-    vi.stubEnv("NODE_ENV", "production");
-    try {
+  it("does not fall back to any hardcoded dev access code in development or production", () => {
+    for (const envMode of ["development", "production"] as const) {
+      vi.stubEnv("NODE_ENV", envMode);
       const cfg = getLocalParticipantPortalConfig();
+      expect(cfg.accessCode).toBe("");
       expect(verifyParticipantAccessCode("Z2H-VCET-2026", cfg)).toBe(false);
-    } finally {
-      vi.unstubAllEnvs();
     }
   });
 });

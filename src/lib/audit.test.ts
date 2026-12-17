@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   logAuditEventAsync,
   getAuditLogsAsync,
@@ -15,6 +15,7 @@ describe("Security & Operations Audit Trail System", () => {
   const testSlug = "audit-test-event";
 
   beforeEach(async () => {
+    vi.stubEnv("ADMIN_SECRET", "test-audit-session-secret-only");
     // Clear test audit logs from SQLite
     const db = getDatabase();
     try {
@@ -28,6 +29,10 @@ describe("Security & Operations Audit Trail System", () => {
     } catch {
       // ignore
     }
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("persists and retrieves audit log entries with timestamps and actors", async () => {

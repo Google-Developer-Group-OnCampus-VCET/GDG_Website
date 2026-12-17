@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
@@ -12,6 +13,9 @@ export const metadata: Metadata = {
 };
 
 export default function UiPreviewPage() {
+  if (process.env.NODE_ENV === "production") {
+    notFound();
+  }
   return (
     <div className="mx-auto flex max-w-(--container-max) flex-col gap-16 px-5 py-16 sm:px-8 lg:px-10">
       <div>

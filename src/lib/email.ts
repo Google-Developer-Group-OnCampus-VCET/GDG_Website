@@ -351,13 +351,35 @@ export function generateAnnouncementEmailHtml(options: {
     attachPassDetails,
   } = options;
 
-  // Convert plain text newlines to clean HTML paragraphs
+  const safeEventTitle = escapeHtml(eventTitle);
+  const safeSubject = escapeHtml(subject);
+  const safeRecipientName = escapeHtml(recipientName);
+  const safeReferenceId = referenceId ? escapeHtml(referenceId) : undefined;
+
+  let safeCtaUrl: string | undefined;
+  if (ctaUrl) {
+    try {
+      const parsed = new URL(ctaUrl.trim());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        safeCtaUrl = parsed.toString();
+      }
+    } catch {
+      safeCtaUrl = undefined;
+    }
+  }
+
+  // Convert plain text newlines to clean HTML paragraphs with strict escaping
   const messageHtml = message
     .split(/\n\s*\n/)
-    .map((paragraph) => `<p style="margin: 0 0 16px 0; line-height: 1.6;">${paragraph.replace(/\n/g, "<br>")}</p>`)
+    .map(
+      (paragraph) =>
+        `<p style="margin: 0 0 16px 0; line-height: 1.6;">${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`
+    )
     .join("");
 
-  const passUrl = referenceId ? `${origin}/events/${eventSlug}/register?ref=${referenceId}` : undefined;
+  const passUrl = referenceId
+    ? `${origin}/events/${encodeURIComponent(eventSlug)}/register?ref=${encodeURIComponent(referenceId)}`
+    : undefined;
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -392,11 +414,11 @@ export function generateAnnouncementEmailHtml(options: {
       <div class="c-green"></div>
     </div>
     <div class="content">
-      <span class="badge">${eventTitle} · Announcement</span>
-      <h1 class="title">${subject}</h1>
+      <span class="badge">${safeEventTitle} · Announcement</span>
+      <h1 class="title">${safeSubject}</h1>
 
       <p style="font-size: 14px; color: #0f172a; font-weight: 600; margin-bottom: 16px;">
-        Dear ${recipientName},
+        Dear ${safeRecipientName},
       </p>
 
       <div class="body-content">
@@ -404,9 +426,9 @@ export function generateAnnouncementEmailHtml(options: {
       </div>
 
       ${
-        ctaUrl && ctaText
+        safeCtaUrl && ctaText
           ? `<div style="text-align: center; margin: 24px 0;">
-              <a href="${ctaUrl}" class="cta-btn" target="_blank">${ctaText}</a>
+              <a href="${escapeHtml(safeCtaUrl)}" class="cta-btn" target="_blank" rel="noopener noreferrer">${escapeHtml(ctaText)}</a>
             </div>`
           : ""
       }
@@ -447,10 +469,10 @@ export function generateAnnouncementEmailHtml(options: {
       }
 
       ${
-        passUrl && referenceId
+        passUrl && safeReferenceId
           ? `<div class="pass-box">
-              <strong>Your Pass Reference ID:</strong> <span style="font-family: monospace; font-weight: 700; color: #0f172a;">#${referenceId}</span><br>
-              <a href="${passUrl}" style="color: #2563eb; font-weight: 600; text-decoration: underline; margin-top: 4px; display: inline-block;">View your official 4-day pass &amp; QR code &rarr;</a>
+              <strong>Your Pass Reference ID:</strong> <span style="font-family: monospace; font-weight: 700; color: #0f172a;">#${safeReferenceId}</span><br>
+              <a href="${escapeHtml(passUrl)}" style="color: #2563eb; font-weight: 600; text-decoration: underline; margin-top: 4px; display: inline-block;">View your official 4-day pass &amp; QR code &rarr;</a>
             </div>`
           : ""
       }
