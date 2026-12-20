@@ -1,124 +1,40 @@
-name: PR Review Bot
+name: Secret Guard
 
 on:
   pull_request:
     branches: [main, dev]
-    types: [opened, synchronize, reopened]
+  push:
+    branches: [main, dev]
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
-  pr-guard:
-    name: Automated PR Review
+  secrets:
+    name: Secret & Export Guard
     runs-on: ubuntu-latest
     steps:
-      - name: Analyze PR scope, domains & target branch
-        uses: actions/github-script@v7
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          script: |
-            const pr = context.payload.pull_request;
-            const base = pr.base.ref;
-            const head = pr.head.ref;
-            const prText = `${pr.title || ""}\n${pr.body || ""}`;
+          fetch-depth: 0
 
-            const { data: files } = await github.rest.pulls.listFiles({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pr.number,
-              per_page: 100,
-            });
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
-            const domains = new Set();
-            const sensitiveFiles = [];
-            let totalChanges = 0;
+      - name: Run repo secret & export guard
+        run: npm run check:secrets
 
-            for (const f of files) {
-              totalChanges += f.changes;
-
-              if (f.filename.startsWith("src/lib/db/") || f.filename.startsWith("neon/")) {
-                domains.add("Database");
-              } else if (f.filename.startsWith("src/lib/auth") || f.filename.includes("participant-portal-auth")) {
-                domains.add("Auth & Security");
-              } else if (f.filename.startsWith("src/app/api/")) {
-                domains.add("API Routes");
-              } else if (f.filename.startsWith("src/components/admin/") || f.filename.startsWith("src/app/admin/")) {
-                domains.add("Admin Console");
-              } else if (f.filename.startsWith("src/app/") || f.filename.startsWith("src/components/") || f.filename.startsWith("src/content/")) {
-                domains.add("Public UI & CMS");
-              } else if (f.filename.startsWith(".github/") || f.filename === "package.json" || f.filename === "next.config.ts") {
-                domains.add("Config & CI");
-              }
-
-              if (
-                f.filename === "src/types/index.ts" ||
-                f.filename === "src/lib/db/index.ts" ||
-                f.filename === "src/lib/auth.ts" ||
-                f.filename === "next.config.ts" ||
-                f.filename === "package.json" ||
-                f.filename.startsWith(".env") ||
-                f.filename.startsWith(".github/workflows/")
-              ) {
-                sensitiveFiles.push(f.filename);
-              }
-            }
-
-            const warnings = [];
-            if (base === "main" && head !== "dev") {
-              warnings.push(`- **Target branch:** This PR targets \`main\` from \`${head}\`. Feature PRs should target \`dev\` first.`);
-            }
-            if (!/#\d+/.test(prText)) {
-              warnings.push("- **Missing issue reference:** Link the GitHub Issue in the PR description (e.g., `Closes #17`).");
-            }
-            if (sensitiveFiles.length > 0) {
-              warnings.push(`- **Shared/critical files modified** (requires careful Mentor review): ${sensitiveFiles.map((f) => "\`" + f + "\`").join(", ")}`);
-            }
-            if (domains.size > 2) {
-              warnings.push(`- **Multi-domain PR (${Array.from(domains).join(", ")}):** Keep PRs scoped to one issue where possible.`);
-            }
-            if (totalChanges > 600) {
-              warnings.push(`- **Large PR (${totalChanges} lines changed):** Consider splitting into smaller PRs so reviews stay fast.`);
-            }
-
-            const domainBadge = domains.size > 0 ? Array.from(domains).join(", ") : "Docs / Other";
-            const statusLine = warnings.length === 0
-              ? "**Automated PR Check Passed:** Scope, issue link, target branch, and size look clean."
-              : warnings.join("\n");
-
-            const body = [
-              "### GDG PR Review Bot",
-              `**Detected Area:** ${domainBadge} · **Files:** ${files.length} · **Lines:** ${totalChanges}`,
-              "",
-              statusLine,
-              "",
-              "**Merge Requirements:**",
-              "- [ ] `Typecheck, Lint, Test & Build` CI check is green",
-              "- [ ] At least **1 Mentor / Code Owner approval**",
-            ].join("\n");
-
-            const { data: comments } = await github.rest.issues.listComments({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: pr.number,
-            });
-
-            const existing = comments.find(
-              (c) => c.user?.type === "Bot" && c.body?.includes("GDG PR Review Bot")
-            );
-
-            if (existing) {
-              await github.rest.issues.updateComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                comment_id: existing.id,
-                body,
-              });
-            } else {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: pr.number,
-                body,
-              });
-            }
+      - name: Run Gitleaks secret scan (redacted)
+        env:
+          GITLEAKS_VERSION: "8.24.2"
+        run: |
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C /tmp gitleaks
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            /tmp/gitleaks detect --source . --log-opts="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" --no-banner --redact --exit-code 1
+          else
+            /tmp/gitleaks detect --source . --log-opts="-n 5" --no-banner --redact --exit-code 1
+          fi

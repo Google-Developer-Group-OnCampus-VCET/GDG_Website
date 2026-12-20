@@ -634,84 +634,145 @@ export async function createNeonRegistration(
       };
     }
 
-    const existingRows = await sql`
-      SELECT id, status FROM public.registrations
-      WHERE event_slug = ${eventSlug} AND LOWER(email) = ${d.email} AND status NOT IN ('cancelled', 'declined')
-      LIMIT 1
-    `;
-    if (existingRows.length > 0) {
-      const st = String(existingRows[0].status);
-      return {
-        success: false,
-        error: "DUPLICATE_EMAIL",
-        message:
-          st === "pending"
-            ? "An application with this email is already pending host review."
-            : "This email is already registered for this event.",
-      };
-    }
-
     const requireApproval = Boolean(
       event?.requireApproval ||
         defMatch?.requireApproval ||
         defMatch?.workshop?.registrationConfig?.requireApproval
     );
     const isPending = requireApproval && !options?.forceConfirmed;
-
-    const countRows = await sql`
-      SELECT
-        COUNT(*) FILTER (WHERE status = 'confirmed')::int AS confirmed_count,
-        COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count
-      FROM public.registrations
-      WHERE event_slug = ${eventSlug}
-    `;
-    const confirmedCount = Number(countRows[0]?.confirmed_count ?? 0);
-    const pendingCount = Number(countRows[0]?.pending_count ?? 0);
-
     const baseCap = event?.capacity ?? defMatch?.capacity ?? 120;
-    const effectiveCap =
-      eventSlug === "dev-to-cloud"
-        ? Math.max(135, baseCap)
-        : baseCap === 120 && confirmedCount >= baseCap
-          ? Math.max(baseCap, 135)
-          : baseCap;
-
-    if (!isPending && confirmedCount >= effectiveCap) {
-      return {
-        success: false,
-        error: "CAPACITY_FULL",
-        message: `Workshop capacity has been reached (${confirmedCount}/${effectiveCap} seats reserved).`,
-      };
-    }
-
-    const nextSeq = isPending ? confirmedCount + pendingCount + 1 : confirmedCount + 1;
-    let referenceId = buildEventReferenceId(eventSlug, nextSeq, isPending);
-    const dupRef = await sql`SELECT id FROM public.registrations WHERE reference_id = ${referenceId} LIMIT 1`;
-    if (dupRef.length > 0) {
-      referenceId = buildEventReferenceId(eventSlug, nextSeq, true);
-    }
-
     const initialStatus: RegistrationStatus = isPending ? "pending" : "confirmed";
-    const inserted = await sql`
-      INSERT INTO public.registrations (
-        event_slug, reference_id, full_name, email, phone, college,
-        department, year_of_study, track, experience_level, portfolio_url,
-        notes, status, checked_in
-      ) VALUES (
-        ${eventSlug}, ${referenceId}, ${d.fullName}, ${d.email}, ${d.phone}, ${d.college},
-        ${d.department}, ${d.yearOfStudy}, ${d.track}, ${d.experienceLevel},
-        ${d.portfolioUrl || null}, ${d.notes || null}, ${initialStatus}, false
-      )
-      RETURNING *
-    `;
 
-    revalidateEventCaches(eventSlug);
+    // Serialize concurrent registrations per eventSlug to prevent capacity/duplicate races.
+    const maxAttempts = 4;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const useRandomRef = isPending || attempt > 0;
+      const candidateSeqRow = await sql`
+        SELECT
+          COUNT(*) FILTER (WHERE status = 'confirmed')::int AS confirmed_count,
+          COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count
+        FROM public.registrations
+        WHERE event_slug = ${eventSlug}
+      `;
+      const preConfirmed = Number(candidateSeqRow[0]?.confirmed_count ?? 0);
+      const prePending = Number(candidateSeqRow[0]?.pending_count ?? 0);
+      const nextSeq = isPending ? preConfirmed + prePending + 1 : preConfirmed + 1;
+      const referenceId = buildEventReferenceId(eventSlug, nextSeq, useRandomRef);
+
+      const [, atomicRows] = await sql.transaction([
+        sql`SELECT pg_advisory_xact_lock(hashtext(${eventSlug}))`,
+        sql`
+          WITH counts AS (
+            SELECT
+              COUNT(*) FILTER (WHERE status = 'confirmed')::int AS confirmed_count,
+              COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count,
+              EXISTS (
+                SELECT 1 FROM public.registrations
+                WHERE event_slug = ${eventSlug}
+                  AND LOWER(email) = ${d.email}
+                  AND status NOT IN ('cancelled', 'declined')
+              ) AS duplicate_exists,
+              (
+                SELECT status FROM public.registrations
+                WHERE event_slug = ${eventSlug}
+                  AND LOWER(email) = ${d.email}
+                  AND status NOT IN ('cancelled', 'declined')
+                LIMIT 1
+              ) AS duplicate_status
+            FROM public.registrations
+            WHERE event_slug = ${eventSlug}
+          ),
+          cap AS (
+            SELECT CASE
+              WHEN ${eventSlug} = 'dev-to-cloud' THEN GREATEST(135, ${baseCap}::int)
+              WHEN ${baseCap}::int = 120 AND counts.confirmed_count >= ${baseCap}::int THEN GREATEST(${baseCap}::int, 135)
+              ELSE ${baseCap}::int
+            END AS effective_cap
+            FROM counts
+          ),
+          inserted AS (
+            INSERT INTO public.registrations (
+              event_slug, reference_id, full_name, email, phone, college,
+              department, year_of_study, track, experience_level, portfolio_url,
+              notes, status, checked_in
+            )
+            SELECT
+              ${eventSlug}, ${referenceId}, ${d.fullName}, ${d.email}, ${d.phone}, ${d.college},
+              ${d.department}, ${d.yearOfStudy}, ${d.track}, ${d.experienceLevel},
+              ${d.portfolioUrl || null}, ${d.notes || null}, ${initialStatus}, false
+            FROM counts, cap
+            WHERE NOT counts.duplicate_exists
+              AND (${isPending} OR counts.confirmed_count < cap.effective_cap)
+            ON CONFLICT (reference_id) DO NOTHING
+            RETURNING *
+          )
+          SELECT
+            counts.duplicate_exists,
+            counts.duplicate_status,
+            counts.confirmed_count,
+            cap.effective_cap,
+            (SELECT to_jsonb(inserted.*) FROM inserted LIMIT 1) AS inserted_row
+          FROM counts, cap
+        `,
+      ]);
+
+      const resultRow = (atomicRows?.[0] ?? {}) as Record<string, unknown>;
+      if (resultRow.duplicate_exists) {
+        const st = String(resultRow.duplicate_status ?? "");
+        return {
+          success: false,
+          error: "DUPLICATE_EMAIL",
+          message:
+            st === "pending"
+              ? "An application with this email is already pending host review."
+              : "This email is already registered for this event.",
+        };
+      }
+
+      const confirmedCount = Number(resultRow.confirmed_count ?? 0);
+      const effectiveCap = Number(resultRow.effective_cap ?? baseCap);
+      if (!isPending && confirmedCount >= effectiveCap) {
+        return {
+          success: false,
+          error: "CAPACITY_FULL",
+          message: `Workshop capacity has been reached (${confirmedCount}/${effectiveCap} seats reserved).`,
+        };
+      }
+
+      if (resultRow.inserted_row) {
+        revalidateEventCaches(eventSlug);
+        return {
+          success: true,
+          registration: mapRegistrationRow(resultRow.inserted_row as Record<string, unknown>),
+        };
+      }
+      // Otherwise reference_id collided; retry with a new random CSPRNG suffix
+    }
+
     return {
-      success: true,
-      registration: mapRegistrationRow(inserted[0] as Record<string, unknown>),
+      success: false,
+      error: "CAPACITY_FULL",
+      message: "Could not allocate a unique reference ID. Please retry.",
     };
   } catch (err) {
     return { success: false, error: "INVALID_INPUT", message: (err as Error).message };
+  }
+}
+
+export async function getNeonRegistrationByReference(
+  referenceId: string
+): Promise<RegistrationRecord | null> {
+  const sql = getNeonSql();
+  if (!sql) return null;
+  try {
+    const rows = await sql`
+      SELECT * FROM public.registrations
+      WHERE UPPER(reference_id) = ${referenceId.trim().toUpperCase()}
+      LIMIT 1
+    `;
+    return rows[0] ? mapRegistrationRow(rows[0] as Record<string, unknown>) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -1444,15 +1505,17 @@ export async function createNeonConfirmedAttendee(
         ${input.registrationSource || "Desk Registration"}, ${input.notes?.trim() || null},
         'confirmed', ${checkedInDays.length > 0}, ${JSON.stringify(checkedInDays)}::jsonb
       )
-      ON CONFLICT (event_slug, registration_id) DO UPDATE SET
-        full_name = EXCLUDED.full_name,
-        email = EXCLUDED.email
+      ON CONFLICT (event_slug, registration_id) DO NOTHING
       RETURNING *
     `;
 
+    if (!rows[0]) {
+      return null;
+    }
+
     invalidateCache(`neon:confirmed-attendees:${eventSlug}`);
     await syncNeonConfirmedAttendeesMeta(eventSlug);
-    return rows[0] ? mapConfirmedAttendeeRow(rows[0] as Record<string, unknown>) : null;
+    return mapConfirmedAttendeeRow(rows[0] as Record<string, unknown>);
   } catch {
     return null;
   }

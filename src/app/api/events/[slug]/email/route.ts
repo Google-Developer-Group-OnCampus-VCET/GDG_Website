@@ -7,7 +7,7 @@ import {
   confirmedAttendeeToRegistrationRecord,
   getConfirmedAttendeesAsync,
   getEventBySlugAsync,
-  getRegistrationByReference,
+  getRegistrationByReferenceAsync,
   getRegistrationsAsync,
   getEmailLogsAsync,
   cancelRegistrationAsync,
@@ -164,7 +164,7 @@ export async function POST(
       );
       const reg = confirmedMatchSelf
         ? confirmedAttendeeToRegistrationRecord(confirmedMatchSelf)
-        : getRegistrationByReference(targetRefUpper);
+        : await getRegistrationByReferenceAsync(targetRefUpper);
       if (
         !reg ||
         reg.eventSlug !== slug ||
@@ -235,7 +235,7 @@ export async function POST(
       );
       const reg = confirmedMatchSelf
         ? confirmedAttendeeToRegistrationRecord(confirmedMatchSelf)
-        : getRegistrationByReference(targetRefUpper);
+        : await getRegistrationByReferenceAsync(targetRefUpper);
       if (!reg || reg.eventSlug !== slug) {
         return NextResponse.json(
           { error: "NOT_FOUND", message: "Pass reference not found for this event." },
@@ -338,7 +338,7 @@ export async function POST(
 
         // Fallback: If not in confirmed list array (e.g. pending/custom status), try direct reference lookup
         if (recipientsList.length === 0 && targetRef) {
-          const directMatch = getRegistrationByReference(targetRef);
+          const directMatch = await getRegistrationByReferenceAsync(targetRef);
           if (directMatch && directMatch.eventSlug === slug) {
             recipientsList = [directMatch];
           }
@@ -418,6 +418,8 @@ export async function POST(
               action: "REGISTRATION_CANCELLED",
               actorRole: "admin",
               actorIdentifier: "Master Admin",
+              ipAddress: getClientIp(request),
+              userAgent: request.headers.get("user-agent") || undefined,
               eventSlug: slug,
               details: {
                 referenceId: recipient.referenceId,

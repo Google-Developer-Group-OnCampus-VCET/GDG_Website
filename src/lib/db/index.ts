@@ -31,6 +31,7 @@ import {
   getNeonEventStats,
   getNeonPublicEventStats,
   getNeonRegistrations,
+  getNeonRegistrationByReference,
   getNeonRegistrationsPaginated,
   type PaginatedRegistrationsResult,
   createNeonRegistration,
@@ -1422,15 +1423,16 @@ export function cancelRegistration(referenceId: string): boolean {
 
 export async function cancelRegistrationAsync(referenceId: string): Promise<boolean> {
   const ref = referenceId.trim().toUpperCase();
-  const existing = getRegistrationByReference(ref);
+  const existing = await getRegistrationByReferenceAsync(ref);
+  let neonCancelled = false;
   try {
-    await cancelNeonRegistration(ref);
+    neonCancelled = await cancelNeonRegistration(ref);
   } catch (err) {
     console.warn("Neon cancel failed:", err);
   }
-  const cancelled = cancelRegistration(ref);
+  const sqliteCancelled = cancelRegistration(ref);
   revalidateEventCaches(existing?.eventSlug);
-  return cancelled;
+  return Boolean(neonCancelled || sqliteCancelled);
 }
 
 export function deleteRegistration(referenceId: string): boolean {
@@ -1442,15 +1444,30 @@ export function deleteRegistration(referenceId: string): boolean {
 
 export async function deleteRegistrationAsync(referenceId: string): Promise<boolean> {
   const ref = referenceId.trim().toUpperCase();
-  const existing = getRegistrationByReference(ref);
+  const existing = await getRegistrationByReferenceAsync(ref);
+  let neonDeleted = false;
   try {
-    await deleteNeonRegistration(ref);
+    neonDeleted = await deleteNeonRegistration(ref);
   } catch (err) {
     console.warn("Neon delete failed:", err);
   }
-  const deleted = deleteRegistration(ref);
+  const sqliteDeleted = deleteRegistration(ref);
   revalidateEventCaches(existing?.eventSlug);
-  return deleted;
+  return Boolean(neonDeleted || sqliteDeleted);
+}
+
+export async function getRegistrationByReferenceAsync(
+  referenceId: string
+): Promise<RegistrationRecord | null> {
+  const ref = referenceId.trim().toUpperCase();
+  if (!ref) return null;
+  try {
+    const neonReg = await getNeonRegistrationByReference(ref);
+    if (neonReg) return neonReg;
+  } catch (err) {
+    console.warn("Neon getRegistrationByReference failed:", err);
+  }
+  return getRegistrationByReference(ref);
 }
 
 export function cleanupTestRegistrations(): void {
