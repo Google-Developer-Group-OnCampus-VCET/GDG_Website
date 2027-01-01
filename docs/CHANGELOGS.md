@@ -4,6 +4,14 @@ All notable security fixes, architectural changes, and repository updates are tr
 
 ---
 
+## [2027-01-01] Issue #17 — Remove Dead Code in `registrations-table.tsx`
+
+### Refactor
+- **Removed verifiably unreachable code from the admin registrations table (1,161 → 781 lines):** unused `Link`/`RegistrationStatus` imports, `emailingRef`/`mutatingRef` state (value never rendered), `handleEmailPass` (pass-emailing remains in the Email Hub), local `handleToggleCheckIn`/`handleRevokeCheckIn` (check-in remains in the check-in terminal and confirmed-attendees table), unreachable edit-attendee modal chain (editing remains in the confirmed-attendees table), unreachable add walk-in modal chain (manual add remains as "+ Add Participant" in the confirmed-attendees table), `handleCancelOrDelete`, unused `checkedInCount`/`fourDayCompleters` calculations, `nextMissingDay`, and the never-settable `checkInFilter` state (the registrations API still defaults `checkedIn` to `"all"`). No API contracts changed.
+- **Preserved the pending-approval workflow:** `handleReviewDecision`, `toggleSelectRef`, `handleBulkReview`, `selectedRefs`, `notifyOnDecision`, the pending banner/tabs and bulk-review bar were kept because the approval APIs are live and tested and the event edit form still promises an approval queue — whether to wire row actions or deprecate the workflow needs a maintainer decision (see PR notes).
+
+---
+
 ## [2026-12-17] Full Security Re-Audit & Hardening Pass
 
 ### Security
