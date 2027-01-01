@@ -1,8 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import Link from "next/link";
-import type { RegistrationRecord, RegistrationStatus } from "@/types";
+import type { RegistrationRecord } from "@/types";
 import { downloadForGoogleSheets, copyForGoogleSheets, type ExportColumn } from "@/lib/sheets-export";
 
 const PAGE_SIZE = 50;
@@ -54,13 +53,10 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
   const [search, setSearch] = useState("");
   const [trackFilter, setTrackFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<"confirmed" | "pending" | "waitlisted" | "removed" | "all">("confirmed");
-  const [checkInFilter, setCheckInFilter] = useState("all");
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [yearFilter, setYearFilter] = useState("all");
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [copySuccess, setCopySuccess] = useState(false);
-  const [emailingRef, setEmailingRef] = useState<string | null>(null);
-  const [mutatingRef, setMutatingRef] = useState<string | null>(null);
   const [selectedRefs, setSelectedRefs] = useState<string[]>([]);
   const [bulkReviewing, setBulkReviewing] = useState(false);
   const [notifyOnDecision, setNotifyOnDecision] = useState(true);
@@ -81,7 +77,6 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
         pageSize: String(PAGE_SIZE),
         status: statusFilter,
         track: trackFilter,
-        checkedIn: checkInFilter,
         search,
         department: departmentFilter,
         yearOfStudy: yearFilter,
@@ -98,7 +93,7 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
     } finally {
       setLoading(false);
     }
-  }, [eventSlug, page, statusFilter, trackFilter, checkInFilter, search, departmentFilter, yearFilter]);
+  }, [eventSlug, page, statusFilter, trackFilter, search, departmentFilter, yearFilter]);
 
   const initialMountedRef = useRef(false);
   useEffect(() => {
@@ -110,67 +105,15 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
   }, [fetchRegistrations, initialData]);
 
   // Reset to page 1 when any filter except page changes
-  const prevFiltersRef = useRef(`${statusFilter}|${trackFilter}|${checkInFilter}|${search}|${departmentFilter}|${yearFilter}`);
+  const prevFiltersRef = useRef(`${statusFilter}|${trackFilter}|${search}|${departmentFilter}|${yearFilter}`);
   useEffect(() => {
-    const key = `${statusFilter}|${trackFilter}|${checkInFilter}|${search}|${departmentFilter}|${yearFilter}`;
+    const key = `${statusFilter}|${trackFilter}|${search}|${departmentFilter}|${yearFilter}`;
     if (prevFiltersRef.current !== key) {
       prevFiltersRef.current = key;
       setPage(1);
       setSelectedRefs([]);
     }
-  }, [statusFilter, trackFilter, checkInFilter, search, departmentFilter, yearFilter]);
-
-  // Add Walk-in Attendee modal state
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [addForm, setAddForm] = useState({
-    fullName: "",
-    email: "",
-    phone: "",
-    college: "VCET",
-    department: "Computer Engineering",
-    yearOfStudy: "2nd Year (SE)",
-    track: "4-Day All-Access",
-    experienceLevel: "Beginner",
-    notes: "",
-  });
-  const [addingSubmitting, setAddingSubmitting] = useState(false);
-
-  // Edit Attendee modal state
-  const [editingReg, setEditingReg] = useState<RegistrationRecord | null>(null);
-  const [editForm, setEditForm] = useState({
-    fullName: "",
-    email: "",
-    phone: "",
-    college: "",
-    department: "",
-    yearOfStudy: "",
-    track: "",
-    status: "confirmed" as RegistrationStatus,
-    notes: "",
-  });
-  const [savingEdit, setSavingEdit] = useState(false);
-
-  async function handleEmailPass(reg: RegistrationRecord) {
-    setEmailingRef(reg.referenceId);
-    try {
-      const res = await fetch(`/api/events/${eventSlug}/email`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "send-pass", referenceId: reg.referenceId }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setActionFeedback(`Official pass successfully emailed to ${reg.email}!`);
-      } else {
-        setActionFeedback(data.message || `Failed to email pass to ${reg.email}.`);
-      }
-    } catch {
-      setActionFeedback("Network error emailing pass.");
-    } finally {
-      setEmailingRef(null);
-      setTimeout(() => setActionFeedback(null), 3500);
-    }
-  }
+  }, [statusFilter, trackFilter, search, departmentFilter, yearFilter]);
 
   const totalConfirmed = paginatedResult.counts.confirmed;
   const totalPending = paginatedResult.counts.pending;
@@ -183,18 +126,6 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
   const paginated = registrations;
 
   const totalPages = paginatedResult.totalPages;
-
-  const checkedInCount = registrations.filter(
-    (r) => (!r.status || r.status === "confirmed") && (r.checkedIn || (r.checkedInDays && r.checkedInDays.length > 0))
-  ).length;
-  const fourDayCompleters = registrations.filter(
-    (r) =>
-      (!r.status || r.status === "confirmed") &&
-      r.checkedInDays?.includes(1) &&
-      r.checkedInDays?.includes(2) &&
-      r.checkedInDays?.includes(3) &&
-      r.checkedInDays?.includes(4)
-  ).length;
 
   const exportColumns: ExportColumn<RegistrationRecord>[] = [
     { key: "referenceId", label: "Pass Reference ID" },
@@ -255,7 +186,6 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
       pageSize: "2000",
       status: statusFilter,
       track: trackFilter,
-      checkedIn: checkInFilter,
       search,
       department: departmentFilter,
       yearOfStudy: yearFilter,
@@ -307,179 +237,11 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
     }
   }
 
-  async function handleToggleCheckIn(reg: RegistrationRecord, day?: number) {
-    const existingDays = reg.checkedInDays || (reg.checkedIn ? [1] : []);
-    const targetDay = day ?? ([1, 2, 3, 4].find((d) => !existingDays.includes(d)) || 1);
-
-    if (existingDays.includes(targetDay)) {
-      setActionFeedback(`${reg.fullName} is already checked in for Day ${targetDay}.`);
-      setTimeout(() => setActionFeedback(null), 3000);
-      return;
-    }
-
-    try {
-      const res = await fetch(`/api/events/${eventSlug}/check-in`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ referenceId: reg.referenceId, day: targetDay }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok && data.success) {
-        const updatedDays = Array.from(new Set([...existingDays, targetDay])).sort((a, b) => a - b);
-        const updatedCheckIns = {
-          ...(reg.checkIns || {}),
-          [targetDay]: data.registration?.checkIns?.[targetDay] || new Date().toLocaleString(),
-        };
-
-        setRegistrations((prev) =>
-          prev.map((item) =>
-            item.referenceId === reg.referenceId
-              ? data.registration || {
-                  ...item,
-                  checkedIn: true,
-                  checkedInAt: data.registration?.checkedInAt || item.checkedInAt,
-                  checkedInDays: updatedDays,
-                  checkIns: updatedCheckIns,
-                }
-              : item
-          )
-        );
-        setActionFeedback(`Checked in ${reg.fullName} for Day ${targetDay}! (${updatedDays.length}/4 days)`);
-        setTimeout(() => setActionFeedback(null), 3500);
-      } else {
-        setActionFeedback(data.message || `Failed to check in attendee for Day ${targetDay}.`);
-        setTimeout(() => setActionFeedback(null), 3500);
-      }
-    } catch {
-      setActionFeedback("Error processing check-in.");
-      setTimeout(() => setActionFeedback(null), 3500);
-    }
-  }
-
-  async function handleRevokeCheckIn(reg: RegistrationRecord, day: number) {
-    if (sessionRole !== "admin") return;
-    setMutatingRef(reg.referenceId);
-    try {
-      const res = await fetch(
-        `/api/events/${eventSlug}/registrations/${encodeURIComponent(reg.referenceId)}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ undoCheckInDay: day }),
-        }
-      );
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setRegistrations((prev) =>
-          prev.map((item) =>
-            item.referenceId === reg.referenceId ? data.registration || item : item
-          )
-        );
-        setActionFeedback(`Revoked Day ${day} check-in for ${reg.fullName}.`);
-      } else {
-        setActionFeedback(data.message || `Failed to undo Day ${day} check-in.`);
-      }
-    } catch {
-      setActionFeedback("Error revoking check-in.");
-    } finally {
-      setMutatingRef(null);
-      setTimeout(() => setActionFeedback(null), 3500);
-    }
-  }
-
-  function openEditModal(reg: RegistrationRecord) {
-    setEditingReg(reg);
-    setEditForm({
-      fullName: reg.fullName,
-      email: reg.email,
-      phone: reg.phone,
-      college: reg.college,
-      department: reg.department,
-      yearOfStudy: reg.yearOfStudy,
-      track: reg.track || "",
-      status: reg.status,
-      notes: reg.notes || "",
-    });
-  }
-
-  async function handleSaveAttendeeEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingReg || sessionRole !== "admin") return;
-    setSavingEdit(true);
-    try {
-      const res = await fetch(
-        `/api/events/${eventSlug}/registrations/${encodeURIComponent(editingReg.referenceId)}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(editForm),
-        }
-      );
-      const data = await res.json();
-      if (res.ok && data.success && data.registration) {
-        setRegistrations((prev) =>
-          prev.map((item) =>
-            item.referenceId === editingReg.referenceId ? data.registration : item
-          )
-        );
-        setEditingReg(null);
-        setActionFeedback(`Updated attendee details for ${data.registration.fullName}.`);
-      } else {
-        setActionFeedback(data.message || "Failed to update attendee.");
-      }
-    } catch {
-      setActionFeedback("Error updating attendee.");
-    } finally {
-      setSavingEdit(false);
-      setTimeout(() => setActionFeedback(null), 3500);
-    }
-  }
-
-  async function handleAddAttendee(e: React.FormEvent) {
-    e.preventDefault();
-    if (sessionRole !== "admin") return;
-    setAddingSubmitting(true);
-    try {
-      const res = await fetch(`/api/events/${eventSlug}/registrations`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(addForm),
-      });
-      const data = await res.json();
-      if (res.ok && data.success && data.registration) {
-        setRegistrations((prev) => [data.registration, ...prev]);
-        setShowAddModal(false);
-        setAddForm({
-          fullName: "",
-          email: "",
-          phone: "",
-          college: "VCET",
-          department: "Computer Engineering",
-          yearOfStudy: "2nd Year (SE)",
-          track: "4-Day All-Access",
-          experienceLevel: "Beginner",
-          notes: "",
-        });
-        setActionFeedback(`Added ${data.registration.fullName} (${data.registration.referenceId})!`);
-      } else {
-        setActionFeedback(data.message || "Failed to add attendee.");
-      }
-    } catch {
-      setActionFeedback("Error adding walk-in attendee.");
-    } finally {
-      setAddingSubmitting(false);
-      setTimeout(() => setActionFeedback(null), 3500);
-    }
-  }
-
   async function handleReviewDecision(
     reg: RegistrationRecord,
     decision: "approve" | "decline" | "waitlist"
   ) {
     if (sessionRole !== "admin") return;
-    setMutatingRef(reg.referenceId);
     try {
       const res = await fetch(
         `/api/events/${eventSlug}/registrations/${encodeURIComponent(reg.referenceId)}`,
@@ -507,7 +269,6 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
     } catch {
       setActionFeedback("Error processing host decision.");
     } finally {
-      setMutatingRef(null);
       setTimeout(() => setActionFeedback(null), 4000);
     }
   }
@@ -552,67 +313,6 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
         ? prev.filter((id) => id !== referenceId)
         : [...prev, referenceId]
     );
-  }
-
-  async function handleCancelOrDelete(
-    reg: RegistrationRecord,
-    action: "cancel" | "restore" | "hard"
-  ) {
-    if (sessionRole !== "admin") return;
-    setMutatingRef(reg.referenceId);
-    try {
-      if (action === "restore") {
-        const res = await fetch(
-          `/api/events/${eventSlug}/registrations/${encodeURIComponent(reg.referenceId)}`,
-          {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ status: "confirmed" }),
-          }
-        );
-        const data = await res.json();
-        if (res.ok && data.success && data.registration) {
-          setRegistrations((prev) =>
-            prev.map((item) =>
-              item.referenceId === reg.referenceId ? data.registration : item
-            )
-          );
-          setActionFeedback(`Restored pass for ${reg.fullName}.`);
-        } else {
-          setActionFeedback(data.message || "Failed to restore pass.");
-        }
-      } else {
-        const res = await fetch(
-          `/api/events/${eventSlug}/registrations/${encodeURIComponent(reg.referenceId)}?mode=${action}`,
-          { method: "DELETE" }
-        );
-        const data = await res.json();
-        if (res.ok && data.success) {
-          if (action === "hard") {
-            setRegistrations((prev) =>
-              prev.filter((item) => item.referenceId !== reg.referenceId)
-            );
-            setActionFeedback(`Permanently deleted pass ${reg.referenceId}.`);
-          } else {
-            setRegistrations((prev) =>
-              prev.map((item) =>
-                item.referenceId === reg.referenceId
-                  ? { ...item, status: "cancelled" }
-                  : item
-              )
-            );
-            setActionFeedback(`Cancelled pass for ${reg.fullName}.`);
-          }
-        } else {
-          setActionFeedback(data.message || "Failed to remove pass.");
-        }
-      }
-    } catch {
-      setActionFeedback("Error updating registration status.");
-    } finally {
-      setMutatingRef(null);
-      setTimeout(() => setActionFeedback(null), 3500);
-    }
   }
 
   return (
@@ -820,14 +520,13 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
             </select>
 
             {/* Reset Filters button */}
-            {(trackFilter !== "all" || departmentFilter !== "all" || yearFilter !== "all" || checkInFilter !== "all" || searchInput) ? (
+            {(trackFilter !== "all" || departmentFilter !== "all" || yearFilter !== "all" || searchInput) ? (
               <button
                 type="button"
                 onClick={() => {
                   setTrackFilter("all");
                   setDepartmentFilter("all");
                   setYearFilter("all");
-                  setCheckInFilter("all");
                   setSearchInput("");
                   setSearch("");
                 }}
@@ -908,9 +607,6 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
             </div>
           ) : (
             paginated.map((reg) => {
-              const attendedDays = reg.checkedInDays || (reg.checkedIn ? [1] : []);
-              const nextMissingDay = [1, 2, 3, 4].find((d) => !attendedDays.includes(d));
-
               return (
                 <div key={reg.id} className="p-3.5 flex flex-col gap-2.5">
                   <div className="flex items-start justify-between gap-2">
@@ -1080,82 +776,6 @@ export function RegistrationsTable({ eventSlug, initialData, role = null }: Regi
           </div>
         </div>
       )}
-
-      {/* Walk-in Attendee Add Modal */}
-      {showAddModal ? (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-border shadow-xl max-w-lg w-full p-5 sm:p-6 flex flex-col gap-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-foreground">Add Walk-in / Manual Attendee</h3>
-              <button type="button" onClick={() => setShowAddModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
-                ✕
-              </button>
-            </div>
-            <form onSubmit={handleAddAttendee} className="flex flex-col gap-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input required type="text" placeholder="Full Name *" value={addForm.fullName} onChange={(e) => setAddForm({ ...addForm, fullName: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input required type="email" placeholder="Email *" value={addForm.email} onChange={(e) => setAddForm({ ...addForm, email: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input type="text" placeholder="Phone" value={addForm.phone} onChange={(e) => setAddForm({ ...addForm, phone: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input type="text" placeholder="College" value={addForm.college} onChange={(e) => setAddForm({ ...addForm, college: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input type="text" placeholder="Department" value={addForm.department} onChange={(e) => setAddForm({ ...addForm, department: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input type="text" placeholder="Year of Study" value={addForm.yearOfStudy} onChange={(e) => setAddForm({ ...addForm, yearOfStudy: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-              </div>
-              <input type="text" placeholder="Track (e.g. 4-Day All-Access)" value={addForm.track} onChange={(e) => setAddForm({ ...addForm, track: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowAddModal(false)} className="px-4 py-2 rounded-xl border border-border text-xs font-semibold cursor-pointer">
-                  Cancel
-                </button>
-                <button type="submit" disabled={addingSubmitting} className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-60">
-                  {addingSubmitting ? "Adding..." : "Add Attendee"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Edit Attendee Modal */}
-      {editingReg ? (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-border shadow-xl max-w-lg w-full p-5 sm:p-6 flex flex-col gap-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-foreground">
-                Edit Attendee · {editingReg.referenceId}
-              </h3>
-              <button type="button" onClick={() => setEditingReg(null)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
-                ✕
-              </button>
-            </div>
-            <form onSubmit={handleSaveAttendeeEdit} className="flex flex-col gap-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input required type="text" placeholder="Full Name" value={editForm.fullName} onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input required type="email" placeholder="Email" value={editForm.email} onChange={(e) => setEditForm({ ...editForm, email: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input type="text" placeholder="Phone" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input type="text" placeholder="College" value={editForm.college} onChange={(e) => setEditForm({ ...editForm, college: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input type="text" placeholder="Department" value={editForm.department} onChange={(e) => setEditForm({ ...editForm, department: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input type="text" placeholder="Year of Study" value={editForm.yearOfStudy} onChange={(e) => setEditForm({ ...editForm, yearOfStudy: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <input type="text" placeholder="Track" value={editForm.track} onChange={(e) => setEditForm({ ...editForm, track: e.target.value })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs" />
-                <select value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value as RegistrationStatus })} className="h-10 px-3 rounded-xl border border-slate-300 text-xs bg-white">
-                  <option value="confirmed">Confirmed</option>
-                  <option value="pending">Pending Approval</option>
-                  <option value="waitlisted">Waitlisted</option>
-                  <option value="declined">Declined</option>
-                  <option value="cancelled">Cancelled</option>
-                </select>
-              </div>
-              <textarea rows={2} placeholder="Admin Notes" value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} className="p-3 rounded-xl border border-slate-300 text-xs" />
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setEditingReg(null)} className="px-4 py-2 rounded-xl border border-border text-xs font-semibold cursor-pointer">
-                  Cancel
-                </button>
-                <button type="submit" disabled={savingEdit} className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-60">
-                  {savingEdit ? "Saving..." : "Save Changes"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
